@@ -259,3 +259,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 | `LLM_READ` | `on` | 키가 있을 때 글자 인식 2차 읽기를 쓸지. `off`면 끈다. 켜면 애매한 칸 그림(손글씨)이 Google로 간다 (무료 등급은 Google이 서비스 개선에 쓸 수 있음) |
 | `LLM_READ_TIMEOUT_MS` | `3000` | 2차 읽기를 기다리는 시간 (보통 약 1초). 넘으면 엔진 결과 그대로. 판정(30칸 약 3초) + 이것 + `LLM_TIMEOUT_MS`가 서버 대기 시간 안에 들어오게 둔다 |
 | `ENGINE_VERSION` | `0.1.0-stub` | 응답의 `engineVersion` |
+
+## 라이선스
+
+이 레포의 코드는 [MIT 라이선스](LICENSE)로 공개합니다.
+정답 폰트(`data/fonts/`, 기본 동국체)와 폰트에서 뽑은 정답 획 데이터(`data/extracted/`)는 레포에 들어 있지 않으며, 폰트 제작처의 라이선스를 따릅니다.
