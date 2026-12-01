@@ -113,6 +113,7 @@ def test_question_and_exclamation_marks_without_reference_data():
         ("싶", {"십", "시"}),  # 받침 비슷한 자음, 받침 빠뜨림
         ("닭", {"달", "닥", "다"}),  # 겹받침 한쪽, 받침 빠뜨림
         ("달", {"닭", "닮", "닳"}),  # 그 자음이 든 겹받침
+        ("눈", {"눙", "눅", "눗"}),  # 흔한 받침으로 바꿔 씀
         ("ㄱ", {"ㅋ", "ㄲ"}),  # 자모 단독
         ("ㅏ", {"ㅓ", "ㅑ", "ㅐ"}),
     ],
@@ -182,6 +183,19 @@ def test_close_wrong_char_is_not_accepted(written, target):
     획 비교로 다시 골라 쓴 글자를 1순위로 알아보고 인정하지 않는다."""
     rec = recognize(cell_of(handwritten(written)), CANVAS, [target])
     assert rec.by_strokes
+    assert rec.top is not None and rec.top.char == written, rec.candidates
+    assert not rec.accepts(target)
+
+
+@needs_data
+@pytest.mark.parametrize(
+    "written, target",
+    [("눙", "눈"), ("눈", "눙"), ("눅", "눈"), ("눈", "눅"), ("농", "녹"), ("강", "각"), ("각", "간"), ("산", "상")],
+)
+def test_wrong_final_consonant_is_not_accepted(written, target):
+    """받침만 다른 글자 (중수에서 '눈이'를 '눙이'로 썼는데 맞다고 나온 일): 받침은 작아 그림이 거의 같아서,
+    흔한 받침끼리는 후보에 넣어 획 비교로 가른다."""
+    rec = recognize(cell_of(handwritten(written)), CANVAS, [target])
     assert rec.top is not None and rec.top.char == written, rec.candidates
     assert not rec.accepts(target)
 

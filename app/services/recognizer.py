@@ -32,7 +32,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
@@ -60,6 +60,11 @@ DIRECTION_WINDOW_DEG = 35.0  # 정답 획을 방향(가로·세로·대각선 �
 _SAMPLE_STEP = 0.006  # 획 위에 점을 찍는 간격 (칸 크기 = 1)
 STROKE_POOL = 3  # 획 비교로 다시 줄 세울 그림 후보 수 (+ 가까운 정답 글자). 획 비교가 칸당 시간 대부분이다
 MAX_STROKE_ERROR_RATIO = 1 / 3  # 획 비교 1순위의 오류가 정답 획 수의 이 비율을 넘으면 획 비교 결과를 쓰지 않는다
+LOOP_ZONE, LOOP_GAP, LOOP_LENGTH = (
+    0.6,
+    0.5,
+    2.2,
+)  # 받침 동그라미: 글씨 아래 40% 안, 시작-끝 거리 < 크기×0.5, 길이 > 크기×2.2
 SHORTLIST = 3  # 정답 글자가 이보다 많으면(고수) 점수 높은 이만큼만 헷갈리는 글자를 펼친다 (속도)
 
 
@@ -154,7 +159,13 @@ def recognize(cell: Cell, canvas: Canvas, expected: list[str]) -> Recognition:
     # (칸 번호 ≥ 글자 번호: 띄어쓰기 빈 칸이 끼면 칸이 글자보다 뒤로 밀린다)
     chars = [ch for ch in expected if ch != " "]
     nearby = chars[max(0, cell.index - 2) : cell.index + 2] if len(chars) > 1 else []
-    reranked = _rerank_by_strokes(strokes, candidates, near_targets + [c for c in nearby if c in score], score)
+
+    def image_score(c: str) -> float:
+        if c not in score:
+            score[c] = user.similarity(_reference_image(c))
+        return score[c]
+
+    reranked = _rerank_by_strokes(strokes, candidates, near_targets + [c for c in nearby if c in score], image_score)
     if reranked is not None:
         return Recognition(cell_index=cell.index, kind=CellKind.CHAR, candidates=reranked, by_strokes=True)
     return Recognition(cell_index=cell.index, kind=CellKind.CHAR, candidates=candidates)
@@ -171,19 +182,66 @@ def _stroke_variants(ch: str) -> list[list[dict]]:
     return stroke_checker.writing_variants(stroke_checker._reference(ch))
 
 
-def _stroke_rank(user: list[np.ndarray], ch: str) -> tuple[int, float]:
-    """학습자 획을 ch의 정답 획과 짝지어 본 결과 (오류 수, 짝 비용). 작을수록 ch에 가깝다."""
-    best: tuple[int, float] | None = None
+def _stroke_rank(user: list[np.ndarray], ch: str) -> tuple[int, int, float]:
+    """학습자 획을 ch의 정답 획과 짝지어 본 결과 (오류 수, 획 수 차이, 짝 비용). 작을수록 ch에 가깝다.
+
+    오류 수가 같으면 쓴 획 수와 정답 획 수가 같은 글자를 앞에 둔다
+    (7획으로 쓴 '싶'이 6획 '실'과 오류 수가 같을 때 짝 비용만 보면 '실'이 이기는 일이 있었다)."""
+    best: tuple[int, int, float] | None = None
     for ref in _stroke_variants(ch):
         errors, _, cost = stroke_checker._judge_one(user, ref)
-        if best is None or (len(errors), cost) < best:
-            best = (len(errors), cost)
+        key = (len(errors), abs(len(ref) - len(user)), cost)
+        if best is None or key < best:
+            best = key
     assert best is not None
     return best
 
 
+_OPEN_JONG = "ㄱㄴㄷㄹㅅㅈㅊㅋㅌ"  # 받침으로 쓸 때 닫힌 동그라미가 없는 자음
+_LOOP_JONG = "ㄱㄴㅇ"  # 획 비교로 잘 안 갈려 받침 자리 획 모양으로 가르는 받침
+
+
+def _jong_shape(user: list[np.ndarray]) -> str | None:
+    """받침 자리(글씨 아래쪽)에 쓴 마지막 획의 모양: 'ㅇ'(닫힌 동그라미), 'ㄱ'(→ 뒤 ↓), 'ㄴ'(↓ 뒤 →), 모르면 None.
+
+    획 짝짓기는 받침 ㄱ·ㄴ·ㅇ을 잘 못 가른다 (눙을 눅에 대도 오류 0). 받침은 대개 마지막에 쓰므로 그 획 하나만 본다.
+    """
+    pts = np.concatenate(user)
+    top, height = pts[:, 1].min(), max(float(np.ptp(pts[:, 1])), 1e-6)
+    shape = None
+    for s in user:
+        size = float(np.ptp(s, axis=0).max())
+        if len(s) < 3 or size < 1e-6 or (s[:, 1].mean() - top) / height < LOOP_ZONE:
+            continue
+        gap = float(np.hypot(*(s[-1] - s[0]))) / size
+        length = float(np.hypot(*np.diff(s, axis=0).T).sum()) / size
+        if gap < LOOP_GAP and length > LOOP_LENGTH:
+            shape = "ㅇ"
+            continue
+        n = max(1, len(s) * 35 // 100)
+        first, last = s[n] - s[0], s[-1] - s[-1 - n]
+        flat = [abs(v[0]) > abs(v[1]) for v in (first, last)]
+        shape = {(True, False): "ㄱ", (False, True): "ㄴ"}.get((flat[0], flat[1]))
+    return shape
+
+
+def _jong_mismatch(ch: str, shape: str | None) -> int:
+    """받침이 ㄱ·ㄴ·ㅇ인 글자인데 받침 자리 획 모양이 다르면 1. 동그라미가 있는데 받침이 없거나 열린 받침이어도 1."""
+    if shape is None or not hangul.is_syllable(ch):
+        return 0
+    jong = hangul.decompose(ch).jong
+    if jong in _LOOP_JONG:
+        return int(jong != shape)
+    if shape == "ㅇ" and (not jong or jong in _OPEN_JONG):
+        return 1
+    return 0
+
+
 def _rerank_by_strokes(
-    strokes: Sequence[np.ndarray], candidates: list[Candidate], near_targets: list[str], score: dict[str, float]
+    strokes: Sequence[np.ndarray],
+    candidates: list[Candidate],
+    near_targets: list[str],
+    image_score: Callable[[str], float],
 ) -> list[Candidate] | None:
     """그림 후보 상위 STROKE_POOL개 + 가까운 정답 글자를 획 비교로 다시 줄 세운다 (정진님 제안).
 
@@ -199,11 +257,22 @@ def _rerank_by_strokes(
     pool = [c for c in dict.fromkeys([c.char for c in candidates[:STROKE_POOL]] + near_targets) if _has_strokes(c)]
     user = [stroke_checker.resample(s) for s in strokes]
     rank = {c: _stroke_rank(user, c) for c in pool}
-    pool.sort(key=lambda c: rank[c])
-    errors, best = rank[pool[0]][0], pool[0]
-    if errors > max(1, int(len(_stroke_variants(best)[0]) * MAX_STROKE_ERROR_RATIO)):
+    best = min(pool, key=lambda c: rank[c])
+    if rank[best][0] > max(1, int(len(_stroke_variants(best)[0]) * MAX_STROKE_ERROR_RATIO)):
         return None
-    return [Candidate(char=c, score=round(score[c], 3)) for c in pool[:MAX_CANDIDATES]]
+    # 받침 ㄱ·ㄴ·ㅇ은 작아서 그림 점수로는 서로 바꾼 글자가 상위 후보에 못 드는 일이 많다
+    # (패드에서 '눈' 자리에 쓴 '눙'이 눔·눊에 밀려 후보에 없어 '눈'으로 인정됨). 획 비교로 한 번 더 겨룬다.
+    if hangul.is_syllable(best) and (d := hangul.decompose(best)).jong in _LOOP_JONG:
+        for j in _LOOP_JONG:
+            c = hangul.compose(d.cho, d.jung, j)
+            if c not in rank and _comparable(c) and _has_strokes(c):
+                rank[c] = _stroke_rank(user, c)
+                pool.append(c)
+    # 받침 자리 획 모양(동그라미·꺾는 방향)이 다르면 오류 하나로 치고,
+    # 그래도 같으면 정답 글자를 앞에 둔다 (학습자에게 유리하게. 짝 비용 차이는 작아서 믿기 어렵다)
+    shape = _jong_shape(user)
+    pool.sort(key=lambda c: (rank[c][0] + _jong_mismatch(c, shape), rank[c][1], c not in near_targets, rank[c][2]))
+    return [Candidate(char=c, score=round(image_score(c), 3)) for c in pool[:MAX_CANDIDATES]]
 
 
 # =====================================================================
@@ -241,11 +310,15 @@ _COMMON_JONG = "ㄱㄴㄹㅁㅂㅅㅇ"  # 받침 없는 글자에 잘못 붙이�
 
 
 def _similar_jong(jong: str) -> list[str]:
-    """받침 자리에서 헷갈리는 것: 비슷한 자음, 겹받침의 한쪽(ㄺ → ㄹ·ㄱ), 그 자음이 든 겹받침, 받침 빠뜨림,
-    받침이 없으면 흔한 받침을 붙인 것."""
+    """받침 자리에서 헷갈리는 것: 비슷한 자음, 흔한 받침으로 바꿔 쓴 것(눈 → 눙·눅·눗), 겹받침의 한쪽(ㄺ → ㄹ·ㄱ),
+    그 자음이 든 겹받침, 받침 빠뜨림, 받침이 없으면 흔한 받침을 붙인 것.
+
+    받침은 작게 써서 그림이 거의 같으므로, 흔한 받침끼리는 모양이 달라도 후보에 넣어 획 비교로 가른다
+    (넣지 않으면 '눈' 자리에 쓴 '눙'을 눈·눋·눊 중에서만 골라 '눈'으로 인정했다)."""
     if not jong:
         return list(_COMMON_JONG)
     out = [j for j in _SIMILAR.get(jong, []) if j in hangul.JONG]
+    out += [j for j in _COMMON_JONG if j != jong]
     out += [p for p in hangul.split_compound_jong(jong) if p != jong]
     out += [c for c in hangul.JONG if len(hangul.split_compound_jong(c)) == 2 and jong in hangul.split_compound_jong(c)]
     out.append("")
