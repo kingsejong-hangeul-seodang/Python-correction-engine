@@ -47,16 +47,19 @@ or letter of the sentence, neither the wrong one nor the right one. Tell the lea
 - Wrong letters or spacing at stage beginner: you may say which letter to fix.
 
 Rules: mention only the mistakes given, never invent others. Never say the writing is perfect. \
+Use the numbers given (how many letters, how many words). If the sentence is a single word, talk about \
+letters, not words. \
 No quotation marks around the whole line, no emoji. Write in the language requested. \
 Polite, friendly modern Korean (해요체) when the language is Korean.
 
-Examples (Korean):
+Examples (Korean) show only the tone. Never copy their sentences; write a new line from the facts given.
 - beginner, letters all right, stroke order wrong in 다 (ㄷ):
   Correct strokes of ㄷ in 다: 1 가로획 (왼→오), 2 꺾인 획 (아래로 꺾어 오른쪽으로)
   {"text": "글자는 다 맞았어요. 다의 ㄷ 쓰는 순서만 볼까요?",
    "sub_text": "ㄷ은 가로획을 먼저, 그다음 아래로 꺾어 써요."}
-- intermediate, 1 of 2 words wrong:
-  {"text": "한 어절이 달라요. 다시 써 볼까요?", "sub_text": "빨간 상자 안에서 어느 글자가 다른지 찾아보세요."}"""
+- intermediate, 2 words, 1 wrong word, 1 wrong letter:
+  {"text": "두 어절 중 하나에 다른 글자가 있어요. 찾아볼까요?",
+   "sub_text": "빨간 상자 속 글자를 한 획씩 비교해 봐요."}"""
 
 
 class _Bubble(BaseModel):
@@ -132,8 +135,11 @@ def _prompt(req: GradeRequest, result: AggregateResult, mistakes: list[Explanati
     if beginner:
         lines.insert(2, f"Target sentence: {req.target}")
     if hidden:
-        kinds = sorted({"letters" if m.kind == Mark.CHAR else "spacing" for m in hidden})
-        lines.append(f"Hidden mistakes (answer must stay secret): {len(hidden)} in {' and '.join(kinds)}, in red boxes")
+        # 개수는 칸(글자) 단위로 센다. 설명 문장 수로 세면 세 글자를 틀려도 '1'이 되어 말풍선이 엉뚱해진다
+        letters = sum(a.mark == Mark.CHAR for a in result.alignment)
+        spacing = sum(a.mark == Mark.SPACING for a in result.alignment)
+        parts = [f"{letters} wrong letters"] * bool(letters) + [f"{spacing} spacing mistakes"] * bool(spacing)
+        lines.append(f"Hidden mistakes (answer must stay secret): {', '.join(parts) or 'some'}, in red boxes")
     lines.append("Mistakes:")
     lines += [f"- {m.text}" for m in mistakes if m not in hidden]
     errors = {c.index: c.errors for c in result.cells}
