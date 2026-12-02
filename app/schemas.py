@@ -355,9 +355,9 @@ class AlignmentItem(CamelModel):
 class Explanation(CamelModel):
     """'이렇게 고쳐요' 한 줄 (E-03).
 
-    화면: [내 손글씨 십었어] 라고 쓰셨는데 [싶었어] 라고 써야 해요.
+    화면: [내 손글씨 십었어] 싶었어라고 써야 해요.
     - 손글씨 부분은 cellIndexes 칸의 획을 프론트가 그대로 그린다.
-    - text는 따옴표 없는 완성 문장이다 (예: '십었어라고 쓰셨는데 싶었어라고 써야 해요.').
+    - text는 따옴표 없는 완성 문장이다 (예: '싶었어라고 써야 해요.').
       강조할 부분은 text 안에 표시하지 않고 wrong·right 필드로 따로 준다.
     - kind = stroke이면 char·jamo로 '‘다’ 쓰는 순서만 크게 보기' 화면을 연다.
     """

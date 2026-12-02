@@ -128,7 +128,7 @@ tests/
 | `cells[].strokeMap[]` | 학습자 획 ↔ 정답 획 짝 | 나란히 리플레이 |
 | `alignment[]` | 내가 쓴 줄 ↔ 정답 줄을 칸끼리 맞춘 것 | '정답 비교' 화면 |
 | `words[]` | 어절별 맞음/틀림 | 중수 결과(어절 빨간 상자) |
-| `explanations[]` | '이렇게 고쳐요' 문장 (예: 십었어라고 쓰셨는데 싶었어라고 써야 해요.) | 정답 공개 |
+| `explanations[]` | '이렇게 고쳐요' 문장 (예: 싶었어라고 써야 해요.) | 정답 공개 |
 | `sejong` | 킹세종 말풍선 (`text`, `subText`, 표정) | 결과 화면 위 |
 
 전체 예시는 `tests/fixtures/grade_request_*.json`, `grade_response_*.json` (초보 바다 / 중수 보고 싶었어 / 고수 나 너 좋아하냐?)에 있습니다.

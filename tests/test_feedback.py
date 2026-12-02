@@ -71,35 +71,45 @@ def texts(lines):
 
 
 def test_missing_spaces_in_a_row_become_one_line():
-    assert texts(_advanced("나 너 좋아", "나너좋아")) == ["나너좋아는 나 너 좋아로 띄어 써요."]
+    assert texts(_advanced("나 너 좋아", "나너좋아")) == ["나 너 좋아로 띄어 써요."]
 
 
 def test_extra_space_inside_a_word():
     lines = _advanced("좋아하냐", "좋아_하냐")
-    assert texts(lines) == ["좋아 하냐는 좋아하냐로 붙여 써요."]
+    assert texts(lines) == ["좋아하냐로 붙여 써요."]
     assert lines[0].cell_indexes == [0, 1, 2, 3, 4]
 
 
 def test_double_space():
-    assert texts(_advanced("나 밥", "나__밥")) == ["나  밥은 나 밥으로 한 칸만 띄어 써요."]
+    assert texts(_advanced("나 밥", "나__밥")) == ["나 밥으로 한 칸만 띄어 써요."]
 
 
 def test_wrong_and_missing_and_extra_chars():
-    assert texts(_advanced("밥 먹어", "밤_먹어")) == ["밤이라고 쓰셨는데 밥이라고 써야 해요."]
-    assert texts(_advanced("가나다", "가다")) == ["가다라고 쓰셨는데 가나다라고 써야 해요."]
-    assert texts(_advanced("가나", "가라나")) == ["가라나라고 쓰셨는데 가나라고 써야 해요."]
+    assert texts(_advanced("밥 먹어", "밤_먹어")) == ["밥이라고 써야 해요."]
+    assert texts(_advanced("가나다", "가다")) == ["가나다라고 써야 해요."]
+    assert texts(_advanced("가나", "가라나")) == ["가나라고 써야 해요."]
+
+
+def test_sentence_does_not_say_what_the_engine_read():
+    """인식이 틀리면 쓰지도 않은 글을 썼다고 하게 되니(말하지 → '학지지라고 쓰셨는데'), 문장엔 맞는 답만 넣는다.
+    엔진이 읽은 글은 wrong 필드로만 준다."""
+    [line] = _advanced("밥 먹어", "밤_먹어")
+    assert "밤" not in line.text and line.wrong == "밤" and line.right == "밥"
+    [line] = _advanced("나 너", "나너")
+    assert "나너" not in line.text and line.wrong == "나너" and line.right == "나 너"
 
 
 def test_char_and_spacing_lines_in_sentence_order():
     assert texts(_advanced("나 너 밥", "나너_밤")) == [
-        "나너는 나 너로 띄어 써요.",
-        "밤이라고 쓰셨는데 밥이라고 써야 해요.",
+        "나 너로 띄어 써요.",
+        "밥이라고 써야 해요.",
     ]
 
 
 def test_chars_accepted_as_correct_are_shown_as_the_target_char():
     """보를 포로, 고를 교로 1순위 인식했어도 정답 글자로 인정했으면 설명에는 보고로 나온다 (웹 패드에서 찾은 경우)."""
-    assert texts(_advanced("보고 싶어", "보고싶어", also={0: "포", 1: "교"})) == ["보고싶어는 보고 싶어로 띄어 써요."]
+    [line] = _advanced("보고 싶어", "보고싶어", also={0: "포", 1: "교"})
+    assert line.wrong == "보고싶어"
 
 
 def test_all_correct_has_no_lines():
@@ -107,7 +117,7 @@ def test_all_correct_has_no_lines():
 
 
 def test_english():
-    assert texts(_advanced("나 너", "나너", Locale.EN)) == ["Write 나너 as 나 너 with a space."]
+    assert texts(_advanced("나 너", "나너", Locale.EN)) == ["Write it as 나 너 with a space."]
 
 
 # ----------------------------------------------------------------- 획순 문장
@@ -260,7 +270,7 @@ def test_llm_bubble_is_used_when_it_answers(monkeypatch):
         "source": "llm",
     }
     # 고수는 답을 숨기는 단계라 정답 문장·띄어쓰기 설명은 보내지 않고 개수만 보낸다
-    assert "나 너 좋아하냐?" not in prompt and "나너는 나 너로 띄어 써요." not in prompt
+    assert "나 너 좋아하냐?" not in prompt and "나 너로 띄어 써요." not in prompt
     assert "Hidden mistakes" in prompt and "1 spacing mistakes" in prompt
 
 
