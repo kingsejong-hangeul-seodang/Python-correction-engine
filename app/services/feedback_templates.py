@@ -1,6 +1,6 @@
 """[혁윤] E-03·E-06 오답 설명 문장, 킹세종 말풍선 템플릿.
 
-틀린 곳을 정리해서 "바타라고 쓰셨는데 바다라고 써야 해요." 같은 설명 문장과 킹세종 말풍선을 만든다.
+틀린 곳을 정리해서 "바다라고 써야 해요." 같은 설명 문장과 킹세종 말풍선을 만든다.
 LLM 없이 항상 만들 수 있는 문장이라, LLM이 실패하거나 꺼져 있어도 화면은 이 문장으로 돌아간다.
 
 입출력
@@ -16,8 +16,10 @@ LLM 없이 항상 만들 수 있는 문장이라, LLM이 실패하거나 꺼져 
 
 문장 형식 (tests/fixtures/grade_response_*.json의 피그마 예시와 같게)
 - text에는 따옴표를 넣지 않는다. 강조는 Explanation.wrong·right 필드로 따로 준다.
-- 글자:     십었어라고 쓰셨는데 싶었어라고 써야 해요.      (wrong=십었어, right=싶었어)
-- 띄어쓰기: 나너는 나 너로 띄어 써요.                      (wrong=나너, right=나 너)
+- 글자:     싶었어라고 써야 해요.                          (wrong=십었어, right=싶었어)
+- 띄어쓰기: 나 너로 띄어 써요.                             (wrong=나너, right=나 너)
+- 문장에는 엔진이 읽은 학습자 글(wrong)을 넣지 않는다. 인식이 틀리면 '말하지'를 '학지지라고 쓰셨는데'처럼
+  쓰지도 않은 글을 썼다고 해 버려서, 맞는 답만 말한다. wrong 필드는 그대로 준다 (손글씨는 프론트가 칸 획으로 그린다).
 - 획순:     다의 ㄷ은 쓰는 순서가 달라요.                  (right=다, jamo=ㄷ)
     피그마처럼 '위 가로획을 먼저 쓰고…'로 자세히 쓰려면 자모마다 쓰는 법 설명이 있어야 한다 (나중에)
 - 조사(라고/이라고, 는/은, 로/으로, 를/을)는 받침에 맞춘다 (core/hangul.last_jong).
@@ -119,10 +121,7 @@ def _char_line(cells: list[int], wrong: str, right: str, en: bool) -> Explanatio
     if not wrong:  # 어절을 통째로 빠뜨림
         text = f"You left out {right}." if en else f"{right}{_eul(right)} 빠뜨렸어요."
         return Explanation(kind=Mark.CHAR, cell_indexes=cells, wrong=None, right=right, text=text)
-    if en:
-        text = f"You wrote {wrong}, but it should be {right}."
-    else:
-        text = f"{wrong}{_rago(wrong)} 쓰셨는데 {right}{_rago(right)} 써야 해요."
+    text = f"It should be {right}." if en else f"{right}{_rago(right)} 써야 해요."
     return Explanation(kind=Mark.CHAR, cell_indexes=cells, wrong=wrong, right=right, text=text)
 
 
@@ -136,7 +135,7 @@ _SPACING_HOW = {
 
 def _spacing_line(cells: list[int], wrong: str, right: str, kinds: set[ErrorType], en: bool) -> Explanation:
     ko_how, en_how = _SPACING_HOW[next(iter(kinds))] if len(kinds) == 1 else ("써요", "")  # 여러 종류면 그냥 '써요'
-    text = f"Write {wrong} as {right}{en_how}." if en else f"{wrong}{_eun(wrong)} {right}{_euro(right)} {ko_how}."
+    text = f"Write it as {right}{en_how}." if en else f"{right}{_euro(right)} {ko_how}."
     return Explanation(kind=Mark.SPACING, cell_indexes=cells, wrong=wrong or None, right=right, text=text)
 
 
