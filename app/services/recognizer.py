@@ -21,6 +21,9 @@
     stroke_checker와 같은 방식(획 짝짓기)으로 다시 줄 세우고, 그 1순위만 맞게 쓴 것으로 인정한다.
     손글씨 비율이 정답 글씨와 달라 그림 비교가 틀리는 것(보 → 포·싶, 고 → 교)을 바로잡는다.
     획 비교 1순위도 획이 많이 안 맞으면(낙서, 획을 많이 이어 쓴 칸) 그림 비교 결과를 그대로 쓴다.
+- 획순만 틀린 맞는 글자 살리기: 획 비교는 획순·방향 오류도 세서, 맞는 글자를 순서만 틀리게 쓰면
+    다른 글자가 1순위가 될 수 있다 ('글자가 달라요'). 그때만 획순·방향을 빼고 모양(남는 획·빠진 획·짝 비용)으로
+    한 번 더 줄 세워, 정답 글자가 분명히 1순위면 인정한다. 획순은 글자를 인정한 뒤 stroke_checker가 따로 지적한다.
 - 후보는 expected의 글자 + 각각과 헷갈리는 글자(다 → 타·따·더, 닭 → 달·닥)에서만 고른다 (confusable_chars).
 - 문장부호는 정답 획 사전에 없다: ? ! 는 엔진에 둔 모양(_PUNCT_STROKES)과 비교하고, . , 는 MARK 칸의 크기로 점수를 준다.
 - 정답 획 사전이 없으면 core.reference가 FileNotFoundError를 낸다 (그때 어떻게 할지는 부르는 쪽이 정한다).
@@ -60,6 +63,8 @@ DIRECTION_WINDOW_DEG = 35.0  # 정답 획을 방향(가로·세로·대각선 �
 _SAMPLE_STEP = 0.006  # 획 위에 점을 찍는 간격 (칸 크기 = 1)
 STROKE_POOL = 3  # 획 비교로 다시 줄 세울 그림 후보 수 (+ 가까운 정답 글자). 획 비교가 칸당 시간 대부분이다
 MAX_STROKE_ERROR_RATIO = 1 / 3  # 획 비교 1순위의 오류가 정답 획 수의 이 비율을 넘으면 획 비교 결과를 쓰지 않는다
+SHAPE_COST_STEP = 0.05  # 모양만 비교할 때 획당 짝 비용을 이 간격으로 묶는다 (작은 차이로 갈리지 않게)
+SHAPE_MAX_COST = 0.25  # 모양만 비교해 살릴 때 정답 글자의 획당 짝 비용이 이보다 크면 살리지 않는다 (낙서 거르기)
 LOOP_ZONE, LOOP_GAP, LOOP_LENGTH = (
     0.6,
     0.5,
@@ -165,7 +170,10 @@ def recognize(cell: Cell, canvas: Canvas, expected: list[str]) -> Recognition:
             score[c] = user.similarity(_reference_image(c))
         return score[c]
 
-    reranked = _rerank_by_strokes(strokes, candidates, near_targets + [c for c in nearby if c in score], image_score)
+    answers = near_targets + [c for c in nearby if c in score]
+    reranked = _rerank_by_strokes(strokes, candidates, answers, image_score)
+    if reranked is None or reranked[0].char not in answers:
+        reranked = _rescue_by_shape(strokes, candidates, answers, image_score) or reranked
     if reranked is not None:
         return Recognition(cell_index=cell.index, kind=CellKind.CHAR, candidates=reranked, by_strokes=True)
     return Recognition(cell_index=cell.index, kind=CellKind.CHAR, candidates=candidates)
@@ -237,11 +245,55 @@ def _jong_mismatch(ch: str, shape: str | None) -> int:
     return 0
 
 
+def _shape_rank(user: list[np.ndarray], ch: str) -> tuple[int, tuple[int, int], float]:
+    """_stroke_rank에서 획순·방향 오류를 뺀 것: (남는 획·빠진 획 수, (획 수 차이, 묶은 획당 짝 비용), 짝 비용).
+
+    짝 비용을 획 수 차이와 함께 둘째 자리에 두어, 모양 오류가 같으면 정답 글자보다 짝이 잘 맞는 글자가 앞에 온다
+    (_rerank_by_strokes는 그다음에야 정답 글자를 앞에 둔다). 순서를 안 보면 다른 글자도 오류 0이 되기 쉬워서다."""
+    best: tuple[int, tuple[int, int], float] | None = None
+    for ref in _stroke_variants(ch):
+        errors, _, cost = stroke_checker._judge_one(user, ref)
+        shape = sum(e["type"] in ("EXTRA", "MISSING") for e in errors)
+        key = (shape, (abs(len(ref) - len(user)), round(cost / max(len(ref), 1) / SHAPE_COST_STEP)), cost)
+        if best is None or key < best:
+            best = key
+    assert best is not None
+    return best
+
+
+def _rescue_by_shape(
+    strokes: Sequence[np.ndarray],
+    candidates: list[Candidate],
+    answers: list[str],
+    image_score: Callable[[str], float],
+) -> list[Candidate] | None:
+    """획 비교 1순위가 정답 글자가 아닐 때, 획순·방향을 빼고 모양만으로 다시 줄 세워 정답 글자가 1순위면 그 순서를 쓴다.
+
+    맞는 글자를 획순만 틀리게 쓰면 획 비교에서 다른 글자에 밀려 '글자가 달라요'가 되던 것을 막는다.
+    살리지 않는 경우
+    - 정답 글자도 남는 획·빠진 획이 있거나, 획당 짝 비용이 SHAPE_MAX_COST보다 큼 (낙서가 획 수만 맞아 짝이 지어지는 것)
+    - 2순위도 모양 오류 0에 획 수·짝 비용까지 같음: 가를 수 없음 (받침만 바꾼 글씨가 새지 않게)
+    """
+    rescued = _rerank_by_strokes(strokes, candidates, answers, image_score, rank_of=_shape_rank)
+    if rescued is None or rescued[0].char not in answers:
+        return None
+    user = [stroke_checker.resample(s) for s in strokes]
+    first = _shape_rank(user, rescued[0].char)
+    if first[0] > 0 or first[2] / max(len(_stroke_variants(rescued[0].char)[0]), 1) > SHAPE_MAX_COST:
+        return None
+    if len(rescued) > 1:
+        second = _shape_rank(user, rescued[1].char)
+        if second[0] == 0 and second[1] == first[1]:
+            return None
+    return rescued
+
+
 def _rerank_by_strokes(
     strokes: Sequence[np.ndarray],
     candidates: list[Candidate],
     near_targets: list[str],
     image_score: Callable[[str], float],
+    rank_of: Callable[[list[np.ndarray], str], tuple] = _stroke_rank,
 ) -> list[Candidate] | None:
     """그림 후보 상위 STROKE_POOL개 + 가까운 정답 글자를 획 비교로 다시 줄 세운다 (정진님 제안).
 
@@ -256,7 +308,7 @@ def _rerank_by_strokes(
         return None
     pool = [c for c in dict.fromkeys([c.char for c in candidates[:STROKE_POOL]] + near_targets) if _has_strokes(c)]
     user = [stroke_checker.resample(s) for s in strokes]
-    rank = {c: _stroke_rank(user, c) for c in pool}
+    rank = {c: rank_of(user, c) for c in pool}
     best = min(pool, key=lambda c: rank[c])
     if rank[best][0] > max(1, int(len(_stroke_variants(best)[0]) * MAX_STROKE_ERROR_RATIO)):
         return None
@@ -266,7 +318,7 @@ def _rerank_by_strokes(
         for j in _LOOP_JONG:
             c = hangul.compose(d.cho, d.jung, j)
             if c not in rank and _comparable(c) and _has_strokes(c):
-                rank[c] = _stroke_rank(user, c)
+                rank[c] = rank_of(user, c)
                 pool.append(c)
     # 받침 자리 획 모양(동그라미·꺾는 방향)이 다르면 오류 하나로 치고,
     # 그래도 같으면 정답 글자를 앞에 둔다 (학습자에게 유리하게. 짝 비용 차이는 작아서 믿기 어렵다)

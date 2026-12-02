@@ -210,6 +210,30 @@ def test_narrow_handwriting_is_still_accepted():
         assert rec.accepts(char), (char, rec.candidates)
 
 
+def swapped(strokes, i: int):
+    """i번째와 i+1번째 획의 쓰는 순서를 맞바꾼 것 (모양은 그대로, 획순만 틀림)."""
+    out = list(strokes)
+    out[i], out[i + 1] = out[i + 1], out[i]
+    return out
+
+
+@needs_data
+@pytest.mark.parametrize("char, i", [("에", 1), ("어", 1), ("가", 1), ("다", 2), ("서", 2), ("않", 1)])
+def test_right_char_in_wrong_stroke_order_is_still_accepted(char, i):
+    """맞는 글자를 획순만 틀리게 쓴 칸 (새벽 '에'가 '글자가 달라요'로 나온 일): 획 비교는 획순 오류도 세서
+    다른 글자가 1순위가 되지만, 모양만 다시 비교해 정답 글자로 인정한다. 획순은 획 판정이 따로 지적한다."""
+    rec = recognize(cell_of(swapped(handwritten(char), i)), CANVAS, [char])
+    assert rec.accepts(char), rec.candidates
+
+
+@needs_data
+@pytest.mark.parametrize("written, target", [("눙", "눈"), ("각", "가"), ("타", "다"), ("십", "싶")])
+def test_wrong_char_in_wrong_stroke_order_is_not_accepted(written, target):
+    """다른 글자를 획순까지 틀리게 쓴 칸은 모양만 다시 비교해도 인정하지 않는다."""
+    rec = recognize(cell_of(swapped(handwritten(written), 0)), CANVAS, [target])
+    assert not rec.accepts(target), rec.candidates
+
+
 @needs_data
 def test_scribble_is_not_accepted():
     rng = np.random.default_rng(1)
