@@ -137,15 +137,36 @@ push·PR마다 GitHub Actions가 같은 검사를 돌립니다.
 
 ```
 app/
-├── main.py           # FastAPI 엔드포인트
-├── pipeline.py       # 판정 흐름 ①~⑥
-├── schemas.py        # 요청/응답 모델
-├── core/             # 한글 분해·조합, 정답 획 사전 읽기, 폰트 → 정답 획 만들기(stroke_vectorizer)
-└── services/         # 인식, 2차 읽기, 줄 맞춤, 획 판정, 결과 묶기, 피드백
-data/fonts/           # 정답 폰트 (git에 없음)
-docs/                 # 판정 방법, 정답 획 데이터 형식, JSON Schema
-scripts/              # 필기 테스트 서버, 획 데이터 검수
-tests/
+├── main.py                    # FastAPI 엔드포인트
+├── config.py                  # 환경 변수 설정
+├── errors.py                  # 오류 응답
+├── schemas.py                 # 요청/응답 모델
+├── pipeline.py                # 판정 흐름 ①~⑥: 인식 → 줄 맞춤 → 획 판정 → 결과 종합 → 피드백
+├── core/
+│   ├── hangul.py              # 음절 분해/조합, 겹받침, 음절 구조 유형
+│   ├── reference.py           # 정답 획 사전 읽기: get_reference
+│   └── stroke_vectorizer/     # 폰트 → 정답 획 데이터 만들기
+│       ├── extract.py         # 폰트 → 조합 재료
+│       ├── compose.py         # 재료로 정답 획 조립, --all → 정답 획 사전
+│       ├── editor.py/.html    # 수동 조정 편집기
+│       └── jamo_templates.py  # 획순 템플릿, 자모 구성, 글자 집합
+└── services/
+    ├── recognizer.py          # ① 칸별 글자 인식
+    ├── gemini_reader.py       # ① 2차 읽기: 애매한 칸만 Gemini에게 그림으로
+    ├── spacing_align.py       # ② 문장 줄 맞춤, 띄어쓰기 판정
+    ├── stroke_checker.py      # ③ 획 수·획순·방향 (SCF + 헝가리안)
+    ├── stroke_balance.py      # ③ 글자·자모 크기와 위치
+    ├── aggregate.py           # ④ 단계별 결과 묶기
+    ├── feedback_templates.py  # ⑤⑥ 설명 문장, 킹세종 템플릿 말풍선
+    ├── llm_feedback.py        # ⑥ 킹세종 LLM 말풍선
+    └── stroke_guide.py        # 정답 획 → 바른 획순 문장
+data/
+├── fonts/                     # 정답 폰트 파일
+└── extracted/<폰트 id>/       # 폰트에서 뽑은 조합 재료 + 정답 획 사전
+docs/                          # 판정 방법, 정답 획 데이터 형식, JSON Schema
+scripts/                       # JSON Schema 내보내기, 필기 테스트 서버, 획 데이터 검수, 판정 시간 측정
+outputs/                       # 검수 그림 등 생성물
+tests/                         # pytest, 예시 요청/응답
 ```
 
 ## 라이선스
